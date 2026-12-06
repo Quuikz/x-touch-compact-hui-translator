@@ -23,7 +23,11 @@ python3 -m pip install -r requirements.txt
    lit. The unit remembers the mode. In standard mode it sends different
    messages and the translator does nothing. The translator also sends the
    MC-mode command (CC 127 = 1) at startup.
-2. **Start the translator before Pro Tools**, so Pro Tools finds its ports:
+2. **Start the translator before Pro Tools**, so Pro Tools finds its ports.
+   Each start creates new ports, so if you restart the translator, restart
+   Pro Tools too. Otherwise Pro Tools keeps sending to the old port and the
+   faders and LEDs stop following it. The translator prints
+   "Pro Tools connected" once Pro Tools is talking to it:
 
    ```bash
    python3 hui_server.py        # add -v to print every translated message
@@ -37,19 +41,56 @@ python3 -m pip install -r requirements.txt
 
 ## Mapping
 
-| X-Touch Compact (MC mode)        | Pro Tools (HUI)                          |
-|----------------------------------|------------------------------------------|
-| Faders 1-8, fader touch          | Channel faders and touch (motor feedback)|
-| Master fader                     | Not used (HUI has no master fader)       |
-| V-Pots 1-8: turn / push          | Channel V-Pots / V-Sel (LED ring feedback)|
-| Solo, Mute, Select, Rec rows     | Channel Solo, Mute, Select, Rec (LEDs)   |
-| Encoders 9-14 push (Track, Send, Pan, Plug-in, EQ, Instr) | Input, Send A, Pan, Insert/Param, Send B, Output |
-| Encoder 15 / 16 turn             | Bank left/right / Channel left/right     |
-| Rewind, Fast Fwd, Stop, Play, Record | Transport (LEDs)                     |
-| Cycle                            | Loop                                     |
-| Button under master fader, Layer A, Layer B | Mix window, Memory Locations window, Edit window |
+| X-Touch Compact (MC mode)        | Pro Tools (HUI)                              |
+|----------------------------------|----------------------------------------------|
+| Faders 1-8, fader touch          | Channel faders and touch (motor feedback)    |
+| Master fader                     | Not used (HUI has no master fader)           |
+| V-Pots 1-8: turn                 | Pan, or the chosen send level (LED rings)    |
+| V-Pots 1-8: push                 | Send: pre/post, or mute/unmute in Aux Mute   |
+| Button rows, top to bottom       | Rec, Solo, Mute, Select (LEDs)               |
+| Encoders 9-13 push               | V-Pots control Send A-E; push again for Pan  |
+| Encoders 14-16                   | Nothing                                      |
+| Button under master fader        | Toggle Mix / Edit window (lit while Mix)     |
+| Layer A (◄) / Layer B (►)        | Bank left/right (8 tracks)                   |
+| Rewind, Fast Fwd, Stop, Play, Record | Transport (LEDs)                         |
+| Cycle                            | Loop                                         |
 
-The mapping is in `build_switch_map()` in `hui_server.py`.
+Pro Tools' HUI mode has no per-send knobs and reaches only sends A-E, so
+encoders 9-13 select what the V-Pots control rather than setting levels.
+
+The mapping is in `build_switch_map()` in `hui_server.py`; the toggles are
+`MCU_WINDOW_TOGGLE` and `MCU_SEND_SELECT`.
+
+## Available HUI commands
+
+Every HUI button is a *zone* and a *port*; this is the full list Pro Tools
+understands (from the reverse-engineered HUI protocol). Any X-Touch button
+can be mapped to any of these as `note: (zone, port)` in `build_switch_map()`.
+
+| Zone | Section | Ports 0-7 |
+| ---- | ------- | --------- |
+| 0x00-0x07 | Channel strip 1-8 | fader touch, select, mute, solo, auto, V-Sel, insert, rec/ready |
+| 0x08 | Keyboard modifiers | ctrl, shift/add, edit mode, undo, alt/fine, option/all, edit tool, save |
+| 0x09 | Window | mix, edit, transport, mem-loc, status, alt |
+| 0x0A | Channel selection | channel left, bank left, channel right, bank right |
+| 0x0B | Assignment 1 | output, input, pan, send E, send D, send C, send B, send A |
+| 0x0C | Assignment 2 | assign, default, suspend, shift, (aux) mute, bypass, rec/ready all |
+| 0x0D | Cursor | down, left, mode, right, up, scrub, shuttle |
+| 0x0E | Transport | talkback, rewind, fast fwd, stop, play, record |
+| 0x0F | Transport 2 | RTZ, end, online, loop, quick punch |
+| 0x10 | Punch | audition, pre, in, out, post |
+| 0x11 | Monitor input | input 3, input 2, input 1, mute, discrete |
+| 0x12 | Monitor output | output 3, output 2, output 1, dim, mono |
+| 0x13-0x15 | Numeric keypad | 0-9, ., enter, +, -, clr, =, /, * |
+| 0x17 | Automation enable | plug-in, pan, fader, send mute, send, mute |
+| 0x18 | Automation mode | trim, latch, read, off, write, touch |
+| 0x19 | Status/group | phase, monitor, auto, suspend, create group, group |
+| 0x1A | Edit | paste, cut, capture, delete, copy, separate |
+| 0x1B | Function keys | F1-F7, F8/Esc |
+| 0x1C | Plug-in edit | insert/param, assign, select 1-4, bypass, compare |
+
+HUI also has a jog wheel (CC 0x0D) and four plug-in parameter V-Pots
+(CC 0x48-0x4B), which a turning encoder could drive.
 
 ## Tests
 

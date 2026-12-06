@@ -44,13 +44,16 @@ HUI_ZONE_BANK = 0x0A        # 0 channel left, 1 bank left, 2 channel right, 3 ba
 HUI_ZONE_ASSIGN = 0x0B      # 0 output, 1 input, 2 pan, 3 send E ... 7 send A
 HUI_ZONE_TRANSPORT = 0x0E   # 0 talkback, 1 rewind, 2 fast fwd, 3 stop, 4 play, 5 record
 HUI_ZONE_TRANSPORT2 = 0x0F  # 0 RTZ, 1 end, 2 online, 3 loop, 4 quick punch
-HUI_ZONE_PARAM_EDIT = 0x1C  # 0 insert/param
+HUI_WINDOW_MIX = 0
+HUI_WINDOW_EDIT = 1
+HUI_ASSIGN_PAN = 2
 
 # --- X-Touch Compact in MC mode (Mackie Control) -----------------------------
-MCU_REC_ARM = 0           # notes 0-7
-MCU_SOLO = 8              # notes 8-15
-MCU_MUTE = 16             # notes 16-23
-MCU_SELECT = 24           # notes 24-31
+# The four button rows of each channel strip, by physical position.
+MCU_ROW_TOP = 8           # notes 8-15  (printed SOLO)
+MCU_ROW_2 = 16            # notes 16-23 (printed MUTE)
+MCU_ROW_3 = 24            # notes 24-31 (printed SELECT)
+MCU_ROW_BOTTOM = 0        # notes 0-7, under the faders (printed REC)
 MCU_VPOT_PUSH = 32        # notes 32-39
 MCU_FADER_TOUCH = 104     # notes 104-111 (112 = master fader)
 MCU_VPOT_CC = 16          # CC 16-23, relative: 1-63 right, 65-127 left
@@ -58,6 +61,13 @@ MCU_VPOT_RING_CC = 48     # CC 48-55, same value layout as the HUI ring
 MCU_MASTER_FADER_CHANNEL = 8
 LED_ON = 127
 LED_OFF = 0
+PING_TIMEOUT = 3  # seconds; Pro Tools pings about once a second
+
+# Buttons that toggle, handled in Translator rather than mapped to one HUI switch.
+MCU_WINDOW_TOGGLE = 50    # button under the master fader: Mix <-> Edit window
+# Encoders 9-13 (push) -> HUI assignment port for Send A-E. Pushing the active one again -> Pan.
+MCU_SEND_SELECT = {40: 7, 41: 6, 42: 5, 43: 4, 44: 3}
+# Encoders 14-16 (notes 45-49) are deliberately unmapped.
 
 # Behringer: CC 127 on the global channel selects the mode (0 standard, 1 MC).
 XTOUCH_MODE_SELECT_CC = 127
@@ -68,26 +78,15 @@ def build_switch_map():
     """MCU note number -> (HUI zone, HUI port)."""
     switches = {}
     for ch in range(FADER_COUNT):
-        switches[MCU_REC_ARM + ch] = (ch, HUI_REC_ARM)
-        switches[MCU_SOLO + ch] = (ch, HUI_SOLO)
-        switches[MCU_MUTE + ch] = (ch, HUI_MUTE)
-        switches[MCU_SELECT + ch] = (ch, HUI_SELECT)
+        switches[MCU_ROW_TOP + ch] = (ch, HUI_REC_ARM)
+        switches[MCU_ROW_2 + ch] = (ch, HUI_SOLO)
+        switches[MCU_ROW_3 + ch] = (ch, HUI_MUTE)
+        switches[MCU_ROW_BOTTOM + ch] = (ch, HUI_SELECT)
+        # V-Pot push = V-Sel: in a send assignment it toggles the send's pre/post.
         switches[MCU_VPOT_PUSH + ch] = (ch, HUI_VSEL)
         switches[MCU_FADER_TOUCH + ch] = (ch, HUI_FADER_TOUCH)
 
     switches.update({
-        # Right-hand encoders 9-14 (push) -> V-Pot assignment.
-        40: (HUI_ZONE_ASSIGN, 1),        # TRACK   -> Input
-        41: (HUI_ZONE_ASSIGN, 7),        # SEND    -> Send A
-        42: (HUI_ZONE_ASSIGN, 2),        # PAN     -> Pan
-        43: (HUI_ZONE_PARAM_EDIT, 0),    # PLUG-IN -> Insert/Param
-        44: (HUI_ZONE_ASSIGN, 6),        # EQ      -> Send B
-        45: (HUI_ZONE_ASSIGN, 0),        # INSTR   -> Output
-        # Encoder 15 (BANK) and 16 (CHNL): one press/release per detent.
-        46: (HUI_ZONE_BANK, 1),          # bank left
-        47: (HUI_ZONE_BANK, 3),          # bank right
-        48: (HUI_ZONE_BANK, 0),          # channel left
-        49: (HUI_ZONE_BANK, 2),          # channel right
         # Transport.
         91: (HUI_ZONE_TRANSPORT, 1),     # rewind
         92: (HUI_ZONE_TRANSPORT, 2),     # fast forward
@@ -95,10 +94,9 @@ def build_switch_map():
         94: (HUI_ZONE_TRANSPORT, 4),     # play
         95: (HUI_ZONE_TRANSPORT, 5),     # record
         86: (HUI_ZONE_TRANSPORT2, 3),    # CYCLE -> loop
-        # Bottom-right buttons (HUI has no direct equivalent).
-        50: (HUI_ZONE_WINDOW, 0),        # FLIP   -> Mix window
-        84: (HUI_ZONE_WINDOW, 3),        # MARKER -> Memory Locations window
-        85: (HUI_ZONE_WINDOW, 1),        # NUDGE  -> Edit window
+        # Bottom-right buttons.
+        84: (HUI_ZONE_BANK, 1),          # LAYER A (◄) -> bank left
+        85: (HUI_ZONE_BANK, 3),          # LAYER B (►) -> bank right
     })
     return switches
 
@@ -109,6 +107,8 @@ HUI_LED_TO_MCU_NOTE = {
     zone_port: note for note, zone_port in MCU_TO_HUI_SWITCH.items()
     if zone_port[1] != HUI_FADER_TOUCH or zone_port[0] >= FADER_COUNT
 }
+# The Mix/Edit toggle button is lit while the Mix window is showing.
+HUI_LED_TO_MCU_NOTE[(HUI_ZONE_WINDOW, HUI_WINDOW_MIX)] = MCU_WINDOW_TOGGLE
 
 
 def mcu_vpot_to_hui(value):
@@ -138,6 +138,10 @@ class Translator:
         self.verbose = verbose
         self.led_zone = 0
         self.fader_msb = [0] * FADER_COUNT
+        self.last_ping = None  # time.monotonic() of the last ping from Pro Tools
+        # Pro Tools state for the toggle buttons, kept in sync by its LED feedback.
+        self.mix_window = False
+        self.assignment = HUI_ASSIGN_PAN
 
     def _to_daw(self, *msgs):
         for msg in msgs:
@@ -149,6 +153,11 @@ class Translator:
         if self.verbose:
             log(f'  -> XT  {msg}')
         self.xtouch_out.send(msg)
+
+    def _tap(self, zone, port):
+        """Press and release a HUI button."""
+        self._to_daw(self._cc(HUI_SWITCH_ZONE_CC, zone), self._cc(HUI_SWITCH_PORT_CC, port | HUI_ON),
+                     self._cc(HUI_SWITCH_ZONE_CC, zone), self._cc(HUI_SWITCH_PORT_CC, port))
 
     @staticmethod
     def _cc(control, value):
@@ -168,11 +177,23 @@ class Translator:
                              self._cc(HUI_FADER_LSB_CC + msg.channel, value & 0x7F))
 
         elif msg.type in ('note_on', 'note_off'):
+            pressed = msg.type == 'note_on' and msg.velocity > 0
+            if msg.note == MCU_WINDOW_TOGGLE:
+                if pressed:
+                    self.mix_window = not self.mix_window
+                    self._tap(HUI_ZONE_WINDOW,
+                              HUI_WINDOW_MIX if self.mix_window else HUI_WINDOW_EDIT)
+                return
+            if msg.note in MCU_SEND_SELECT:
+                if pressed:
+                    send = MCU_SEND_SELECT[msg.note]
+                    self.assignment = HUI_ASSIGN_PAN if self.assignment == send else send
+                    self._tap(HUI_ZONE_ASSIGN, self.assignment)
+                return
             zone_port = MCU_TO_HUI_SWITCH.get(msg.note)
             if zone_port is None:
                 return
             zone, port = zone_port
-            pressed = msg.type == 'note_on' and msg.velocity > 0
             self._to_daw(self._cc(HUI_SWITCH_ZONE_CC, zone),
                          self._cc(HUI_SWITCH_PORT_CC, port | (HUI_ON if pressed else 0)))
 
@@ -187,6 +208,7 @@ class Translator:
     def from_daw(self, msg):
         if msg.type == 'note_on' and msg.note == 0 and msg.velocity == 0:
             # HUI ping. Pro Tools takes the surface offline without the reply.
+            self.last_ping = time.monotonic()
             self.hui_out.send(mido.Message('note_on', channel=0, note=0, velocity=0x7F))
             return
 
@@ -208,9 +230,13 @@ class Translator:
         elif cc == HUI_LED_ZONE_CC:
             self.led_zone = value
         elif cc == HUI_LED_PORT_CC:
-            note = HUI_LED_TO_MCU_NOTE.get((self.led_zone, value & 0x0F))
+            port, on = value & 0x0F, bool(value & HUI_ON)
+            if on and self.led_zone == HUI_ZONE_WINDOW and port in (HUI_WINDOW_MIX, HUI_WINDOW_EDIT):
+                self.mix_window = port == HUI_WINDOW_MIX
+            elif on and self.led_zone == HUI_ZONE_ASSIGN:
+                self.assignment = port
+            note = HUI_LED_TO_MCU_NOTE.get((self.led_zone, port))
             if note is not None:
-                on = value & HUI_ON
                 self._to_xtouch(mido.Message('note_on', channel=0, note=note,
                                              velocity=LED_ON if on else LED_OFF))
 
@@ -251,9 +277,20 @@ def main():
     hui_in.callback = translator.from_daw
 
     print("[+] Server active. Press Ctrl+C to stop.")
+    print("[ ] Waiting for Pro Tools (Setup > Peripherals > MIDI Controllers, type HUI)...")
+    online = False
     try:
         while True:
             time.sleep(1)
+            last = translator.last_ping
+            now_online = last is not None and time.monotonic() - last < PING_TIMEOUT
+            if now_online != online:
+                online = now_online
+                if online:
+                    print("[+] Pro Tools connected (HUI ping received).")
+                else:
+                    print("[-] Lost Pro Tools: no HUI ping. If Pro Tools was started before this "
+                          "server, restart Pro Tools or reselect 'Python HUI' in Send To.")
     except KeyboardInterrupt:
         print("\nStopping HUI server...")
     finally:

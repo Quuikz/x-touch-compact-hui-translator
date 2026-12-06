@@ -42,10 +42,11 @@ class TranslatorTest(unittest.TestCase):
         self.pt.sent.clear()
 
     def test_channel_strip_buttons(self):
-        self.assert_switch(0, 0, 7)     # rec arm ch1
-        self.assert_switch(8 + 4, 4, 3)  # solo ch5 (example from the HUI spec)
-        self.assert_switch(16 + 7, 7, 2)  # mute ch8
-        self.assert_switch(24, 0, 1)    # select ch1
+        # Rows top to bottom: rec, solo, mute, select.
+        self.assert_switch(8, 0, 7)       # top row ch1 -> rec arm
+        self.assert_switch(16 + 4, 4, 3)  # row 2 ch5 -> solo (example from the HUI spec)
+        self.assert_switch(24 + 7, 7, 2)  # row 3 ch8 -> mute
+        self.assert_switch(0, 0, 1)       # bottom row ch1 -> select
         self.assert_switch(32 + 2, 2, 5)  # v-pot push ch3 -> v-sel
 
     def test_fader_touch(self):
@@ -54,7 +55,7 @@ class TranslatorTest(unittest.TestCase):
 
     def test_note_off_also_releases(self):
         self.t.from_xtouch(mido.Message('note_off', channel=0, note=8))
-        self.assertEqual(self.pt.bytes(), [[0xB0, 0x0F, 0], [0xB0, 0x2F, 0x03]])
+        self.assertEqual(self.pt.bytes(), [[0xB0, 0x0F, 0], [0xB0, 0x2F, 0x07]])  # rec off
 
     def test_transport(self):
         for mcu, port in [(91, 1), (92, 2), (93, 3), (94, 4), (95, 5)]:
@@ -62,10 +63,49 @@ class TranslatorTest(unittest.TestCase):
         self.assert_switch(86, 0x0F, 3)  # cycle -> loop
 
     def test_bank_and_channel(self):
-        self.assert_switch(46, 0x0A, 1)  # bank left
-        self.assert_switch(47, 0x0A, 3)  # bank right
-        self.assert_switch(48, 0x0A, 0)  # channel left
-        self.assert_switch(49, 0x0A, 2)  # channel right
+        self.assert_switch(84, 0x0A, 1)  # layer A -> bank left
+        self.assert_switch(85, 0x0A, 3)  # layer B -> bank right
+
+    def tap(self, mcu_note):
+        """Press and release an X-Touch button; return the HUI (zone, port) it tapped."""
+        self.pt.sent.clear()
+        self.t.from_xtouch(note(mcu_note, 127))
+        self.t.from_xtouch(note(mcu_note, 0))
+        b = self.pt.bytes()
+        self.assertEqual(len(b), 4)
+        self.assertEqual(b[1][2] & 0x40, 0x40)  # pressed, then released
+        self.assertEqual(b[3][2] & 0x40, 0)
+        return b[0][2], b[1][2] & 0x0F
+
+    def test_send_select_toggles_back_to_pan(self):
+        for mcu, port in [(40, 7), (41, 6), (42, 5), (43, 4), (44, 3)]:
+            self.assertEqual(self.tap(mcu), (0x0B, port))  # encoders 9-13 -> Send A-E
+        self.assertEqual(self.tap(44), (0x0B, 2))          # Send E again -> Pan
+        self.assertEqual(self.tap(40), (0x0B, 7))          # Send A
+
+    def test_send_select_follows_pro_tools(self):
+        self.t.from_daw(cc(0x0C, 0x0B))
+        self.t.from_daw(cc(0x2C, 0x46))                    # Pro Tools: Send B active
+        self.assertEqual(self.tap(41), (0x0B, 2))          # so pushing Send B -> Pan
+
+    def test_window_toggle(self):
+        self.assertEqual(self.tap(50), (0x09, 0))  # Mix
+        self.assertEqual(self.tap(50), (0x09, 1))  # Edit
+        self.t.from_daw(cc(0x0C, 0x09))
+        self.t.from_daw(cc(0x2C, 0x40))            # Pro Tools: Mix window shown
+        self.assertEqual(self.xt.bytes()[-1], [0x90, 50, 127])  # button lit
+        self.assertEqual(self.tap(50), (0x09, 1))  # so next press -> Edit
+
+    def test_encoders_14_to_16_do_nothing(self):
+        for n in (45, 46, 47, 48, 49):
+            self.t.from_xtouch(note(n, 127))
+            self.t.from_xtouch(note(n, 0))
+        self.assertEqual(self.pt.sent, [])
+
+    def test_bank_led_goes_to_layer_buttons(self):
+        self.t.from_daw(cc(0x0C, 0x0A))
+        self.t.from_daw(cc(0x2C, 0x43))
+        self.assertEqual(self.xt.bytes(), [[0x90, 85, 127]])
 
     def test_unmapped_note_is_dropped(self):
         self.t.from_xtouch(note(112))  # master fader touch: no HUI equivalent
@@ -103,6 +143,7 @@ class TranslatorTest(unittest.TestCase):
         self.t.from_daw(note(0, 0))
         self.assertEqual(self.pt.bytes(), [[0x90, 0x00, 0x7F]])
         self.assertEqual(self.xt.sent, [])
+        self.assertIsNotNone(self.t.last_ping)
 
     def test_fader_motor(self):
         self.t.from_daw(cc(0x03, 0x40))
@@ -111,8 +152,9 @@ class TranslatorTest(unittest.TestCase):
         self.assertEqual(self.xt.sent, [mido.Message('pitchwheel', channel=3, pitch=0)])
 
     def test_leds(self):
-        for zone, port, mcu in [(0, 3, 8), (5, 2, 21), (7, 1, 31), (2, 7, 2),
-                                (0x0E, 4, 94), (0x0E, 5, 95), (0x0F, 3, 86)]:
+        for zone, port, mcu in [(0, 3, 16), (5, 2, 29), (7, 1, 7), (2, 7, 10),
+                                (0x0E, 4, 94), (0x0E, 5, 95), (0x0F, 3, 86),
+                                (0x0A, 1, 84), (0x09, 0, 50)]:
             self.xt.sent.clear()
             self.t.from_daw(cc(0x0C, zone))
             self.t.from_daw(cc(0x2C, 0x40 | port))
@@ -124,7 +166,7 @@ class TranslatorTest(unittest.TestCase):
         self.t.from_daw(cc(0x0C, 1))
         self.t.from_daw(cc(0x2C, 0x41))  # select ch2
         self.t.from_daw(cc(0x2C, 0x42))  # mute ch2
-        self.assertEqual(self.xt.bytes(), [[0x90, 25, 127], [0x90, 17, 127]])
+        self.assertEqual(self.xt.bytes(), [[0x90, 1, 127], [0x90, 25, 127]])
 
     def test_unknown_led_ignored(self):
         self.t.from_daw(cc(0x0C, 0x16))  # timecode LEDs: nothing on the X-Touch
