@@ -13,29 +13,52 @@ surface in Pro Tools.
 Install the Python dependencies with:
 
 ```bash
-python3 -m pip install mido python-rtmidi
+python3 -m pip install -r requirements.txt
 ```
 
 ## Setup
 
-Run the translator:
+1. **Put the X-Touch Compact in MC mode.** Hold the MC button (bottom-left,
+   under fader 1) while switching the power on, until the MODE MC LED stays
+   lit. The unit remembers the mode. In standard mode it sends different
+   messages and the translator does nothing. The translator also sends the
+   MC-mode command (CC 127 = 1) at startup.
+2. **Start the translator before Pro Tools**, so Pro Tools finds its ports:
+
+   ```bash
+   python3 hui_server.py        # add -v to print every translated message
+   ```
+
+3. **In Pro Tools**, open *Setup > MIDI > MIDI Input Devices* and tick
+   `Python HUI`. Otherwise it appears under Send To but not under Receive From.
+   Then open *Setup > Peripherals > MIDI Controllers* and add a
+   controller of type `HUI`. Set both Receive From and Send To to
+   `Python HUI`, and the channel count to 8.
+
+## Mapping
+
+| X-Touch Compact (MC mode)        | Pro Tools (HUI)                          |
+|----------------------------------|------------------------------------------|
+| Faders 1-8, fader touch          | Channel faders and touch (motor feedback)|
+| Master fader                     | Not used (HUI has no master fader)       |
+| V-Pots 1-8: turn / push          | Channel V-Pots / V-Sel (LED ring feedback)|
+| Solo, Mute, Select, Rec rows     | Channel Solo, Mute, Select, Rec (LEDs)   |
+| Encoders 9-14 push (Track, Send, Pan, Plug-in, EQ, Instr) | Input, Send A, Pan, Insert/Param, Send B, Output |
+| Encoder 15 / 16 turn             | Bank left/right / Channel left/right     |
+| Rewind, Fast Fwd, Stop, Play, Record | Transport (LEDs)                     |
+| Cycle                            | Loop                                     |
+| Button under master fader, Layer A, Layer B | Mix window, Memory Locations window, Edit window |
+
+The mapping is in `build_switch_map()` in `hui_server.py`.
+
+## Tests
+
+The translation is covered by unit tests that need no hardware:
 
 ```bash
-python3 hui_server.py
+python3 -m unittest -v
 ```
 
-In Pro Tools, configure the HUI control surface to use the virtual MIDI ports
-named `Python HUI`. Select the port exposed as the Pro Tools input for MIDI
-output from the translator, and the corresponding output for MIDI input to the
-translator.
-
-The translator supports the eight motorized faders, fader touch, channel
-select/mute/solo/record-arm buttons, transport controls, bank left/right, and
-the first eight track V-Pots. DAW feedback updates the corresponding X-Touch
-button LEDs and fader motors. The remaining encoders are passed through as
-ordinary MIDI CC messages for manual mapping.
-
 ## Use of AI
-First draft have been generated using Google Gemini Pro 3.1 model with Extended Thinking.  
-Refined using auto model on Github Copilot.  
-Creator have checked and refined the generated code by himself.  
+This project uses AI to generate code and documentation.
+The author have checked and refined the generated code by himself.  
