@@ -8,7 +8,7 @@ surface in Pro Tools.
 - macOS with the X-Touch Compact connected by USB
 - X-Touch Compact set to MC (Mackie Control) mode
 - Python 3
-- `mido` and `python-rtmidi`
+- `mido` and `python-rtmidi` (and `rumps` for the menu bar app)
 
 Install the Python dependencies with:
 
@@ -24,20 +24,45 @@ python3 -m pip install -r requirements.txt
    messages and the translator does nothing. The translator also sends the
    MC-mode command (CC 127 = 1) at startup.
 2. **Start the translator before Pro Tools**, so Pro Tools finds its ports.
-   Each start creates new ports, so if you restart the translator, restart
-   Pro Tools too. Otherwise Pro Tools keeps sending to the old port and the
-   faders and LEDs stop following it. The translator prints
-   "Pro Tools connected" once Pro Tools is talking to it:
+   Either run the menu bar app:
+
+   ```bash
+   python3 hui_menubar.py
+   ```
+
+   or the same translator in a terminal:
 
    ```bash
    python3 hui_server.py        # add -v to print every translated message
    ```
+
+   Each launch creates new ports, so if you quit and relaunch the translator,
+   restart Pro Tools too. Otherwise Pro Tools keeps sending to the old port and
+   the faders and LEDs stop following it. Stop and Start in the menu bar app
+   keep the ports, so they need no Pro Tools restart.
 
 3. **In Pro Tools**, open *Setup > MIDI > MIDI Input Devices* and tick
    `Python HUI`. Otherwise it appears under Send To but not under Receive From.
    Then open *Setup > Peripherals > MIDI Controllers* and add a
    controller of type `HUI`. Set both Receive From and Send To to
    `Python HUI`, and the channel count to 8.
+
+## Menu bar app
+
+`hui_menubar.py` starts the translator as soon as it opens and shows its state
+in the menu bar:
+
+| Menu bar | Meaning |
+| -------- | ------- |
+| HUI ●    | Running, Pro Tools connected |
+| HUI ◐    | Running, waiting for Pro Tools |
+| HUI ○    | Stopped |
+| HUI ⚠    | Could not start; the menu says why (usually the X-Touch is not connected) |
+
+The menu has Start/Stop, Open Log and Quit. Stop turns the X-Touch LEDs off
+and Pro Tools shows the surface as offline until you press Start. If the
+X-Touch was not connected at launch, plug it in and press Start. Open Log opens
+`~/Library/Logs/X-Touch HUI/hui_server.log` in Console.
 
 ## Mapping
 

@@ -1,9 +1,12 @@
 """Tests for the MCU <-> HUI translation. Run with: python3 -m unittest -v"""
+import time
 import unittest
+from unittest import mock
 
 import mido
 
-from hui_server import Translator
+import hui_server
+from hui_server import HuiServer, Translator
 
 
 class FakePort:
@@ -199,6 +202,77 @@ class TranslatorTest(unittest.TestCase):
     def test_vpot_ring(self):
         self.t.from_daw(cc(0x12, 0x16))  # ch3 ring, boost/cut mode
         self.assertEqual(self.xt.bytes(), [[0xB0, 50, 0x16]])
+
+
+class FakeMidoPort(FakePort):
+    """A port as mido.open_input/open_output returns it."""
+    def __init__(self, name, callback=None):
+        super().__init__()
+        self.name = name
+        self.callback = callback
+
+
+class HuiServerTest(unittest.TestCase):
+    def setUp(self):
+        self.ports = {}
+
+        def open_port(kind):
+            def open_(name, virtual=False, callback=None):
+                port = FakeMidoPort(name, callback)
+                self.ports[f'{name} {kind}'] = port
+                return port
+            return open_
+
+        names = ['X-TOUCH COMPACT']
+        for target, value in [('get_input_names', lambda: names), ('get_output_names', lambda: names),
+                              ('open_input', open_port('in')), ('open_output', open_port('out'))]:
+            patcher = mock.patch.object(hui_server.mido, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.names = names
+        self.server = HuiServer()
+        self.server.POLL_INTERVAL = 0.01
+        self.addCleanup(self.server.stop)
+
+    def ping(self):
+        self.ports['Python HUI in'].callback(mido.Message('note_on', note=0, velocity=0))
+
+    def wait_for(self, state):
+        deadline = time.monotonic() + 2
+        while self.server.state != state and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.server.state, state)
+
+    def test_no_xtouch_then_plugged_in(self):
+        self.names.clear()
+        with self.assertLogs('hui_server', 'ERROR'):
+            self.assertFalse(self.server.start())
+        self.assertEqual(self.server.state, hui_server.ERROR)
+        self.assertFalse(self.server.running)
+        self.assertEqual(sorted(self.ports), ['Python HUI in', 'Python HUI out'])
+
+        self.names.append('X-TOUCH COMPACT')
+        self.assertTrue(self.server.start())
+        self.assertEqual(len(self.ports), 4)  # the HUI ports were not created again
+
+    def test_start_ping_stop(self):
+        self.assertTrue(self.server.start())
+        self.assertEqual(self.server.state, hui_server.WAITING)
+        self.ping()
+        self.wait_for(hui_server.CONNECTED)
+        self.assertEqual(self.ports['Python HUI out'].bytes(), [[0x90, 0, 0x7F]])  # ping reply
+
+        self.server.stop()
+        self.assertEqual(self.server.state, hui_server.STOPPED)
+        self.ping()  # stopped: no reply, so Pro Tools takes the surface offline
+        self.assertEqual(self.ports['Python HUI out'].bytes(), [[0x90, 0, 0x7F]])
+
+    def test_restart_keeps_ports(self):
+        self.server.start()
+        self.server.stop()
+        self.assertTrue(self.server.start())
+        self.assertEqual(len(self.ports), 4)
+        self.assertEqual(self.server.state, hui_server.WAITING)
 
 
 if __name__ == '__main__':
