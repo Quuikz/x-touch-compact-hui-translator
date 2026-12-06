@@ -10,11 +10,20 @@ surface in Pro Tools.
 - Python 3
 - `mido` and `python-rtmidi` (and `rumps` for the menu bar app)
 
-Install the Python dependencies with:
+Install the Python dependencies in a virtual environment:
 
 ```bash
-python3 -m pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
+
+Then run the translator with `.venv/bin/python` instead of `python3`.
+
+Use the python.org or Homebrew Python, not Anaconda: the menu bar app's
+`rumps` needs `pyobjc`, which fails to load in Anaconda with
+`Symbol not found: _ffi_find_closure_for_code_np`. If `python3` is Anaconda's
+(the prompt shows `(base)`), create the environment with
+`/opt/homebrew/bin/python3 -m venv .venv`, or run `conda deactivate` first.
 
 ## Setup
 
@@ -27,13 +36,13 @@ python3 -m pip install -r requirements.txt
    Either run the menu bar app:
 
    ```bash
-   python3 hui_menubar.py
+   .venv/bin/python hui_menubar.py
    ```
 
    or the same translator in a terminal:
 
    ```bash
-   python3 hui_server.py        # add -v to print every translated message
+   .venv/bin/python hui_server.py   # add -v to print every translated message
    ```
 
    Each launch creates new ports, so if you quit and relaunch the translator,
@@ -125,7 +134,7 @@ Play command.
 The translation is covered by unit tests that need no hardware:
 
 ```bash
-python3 -m unittest -v
+.venv/bin/python -m unittest -v
 ```
 
 ## Use of AI
