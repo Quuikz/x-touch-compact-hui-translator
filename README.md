@@ -73,6 +73,24 @@ and Pro Tools shows the surface as offline until you press Start. If the
 X-Touch was not connected at launch, plug it in and press Start. Open Log opens
 `~/Library/Logs/X-Touch HUI/hui_server.log` in Console.
 
+### Building the app
+
+To get a double-clickable `X-Touch HUI.app` that needs no Python installed:
+
+```bash
+.venv/bin/python -m pip install py2app
+.venv/bin/python setup.py py2app
+```
+
+The app is written to `dist/X-Touch HUI.app`; drag it to Applications. To
+start it automatically, add it in *System Settings > General > Login Items*.
+The app runs on the same kind of Mac as the Python that built it (Homebrew's
+Python on Apple Silicon: Apple Silicon only).
+
+The app is not notarized by Apple. Someone who downloads it gets a warning the
+first time; they open it with right-click (Control-click) > *Open*, or in
+*System Settings > Privacy & Security > Open Anyway*.
+
 ## Mapping
 
 | X-Touch Compact (MC mode)        | Pro Tools (HUI)                              |
