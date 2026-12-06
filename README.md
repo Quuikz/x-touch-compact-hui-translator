@@ -46,7 +46,7 @@ python3 -m pip install -r requirements.txt
 | Faders 1-8, fader touch          | Channel faders and touch (motor feedback)    |
 | Master fader                     | Not used (HUI has no master fader)           |
 | V-Pots 1-8: turn                 | Pan, or the chosen send level (LED rings)    |
-| V-Pots 1-8: push                 | Send: pre/post, or mute/unmute in Aux Mute   |
+| V-Pots 1-8: push                 | V-Sel (in a send: pre/post)                  |
 | Button rows, top to bottom       | Rec, Solo, Mute, Select (LEDs)               |
 | Encoders 9-13 push               | V-Pots control Send A-E (encoder lit); push again for Pan (all dark) |
 | Encoder 14 push                  | Toggle Mix / Edit window                     |
@@ -60,7 +60,8 @@ Pro Tools' HUI mode has no per-send knobs and reaches only sends A-E, so
 encoders 9-13 select what the V-Pots control rather than setting levels.
 
 The mapping is in `build_switch_map()` in `hui_server.py`; the toggles are
-`MCU_WINDOW_TOGGLE` and `MCU_SEND_SELECT`.
+`MCU_WINDOW_TOGGLE` and `MCU_SEND_SELECT`. In MC mode, turning encoders 9-14
+and pushing encoders 15-16 send nothing.
 
 ## Available HUI commands
 
@@ -91,7 +92,8 @@ can be mapped to any of these as `note: (zone, port)` in `build_switch_map()`.
 | 0x1C | Plug-in edit | insert/param, assign, select 1-4, bypass, compare |
 
 HUI also has a jog wheel (CC 0x0D) and four plug-in parameter V-Pots
-(CC 0x48-0x4B), which a turning encoder could drive.
+(CC 0x48-0x4B), which a turning encoder could drive. There is no Back and
+Play command.
 
 ## Tests
 

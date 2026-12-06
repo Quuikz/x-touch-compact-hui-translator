@@ -68,7 +68,7 @@ PING_TIMEOUT = 3  # seconds; Pro Tools pings about once a second
 MCU_WINDOW_TOGGLE = 45    # encoder 14 push: Mix <-> Edit window
 # Encoders 9-13 (push) -> HUI assignment port for Send A-E. Pushing the active one again -> Pan.
 MCU_SEND_SELECT = {40: 7, 41: 6, 42: 5, 43: 4, 44: 3}
-# Encoders 15-16 (notes 46-49) are deliberately unmapped.
+# Encoders 15-16 are deliberately unmapped (pushing them sends nothing; turning sends notes 46-49).
 
 # Behringer: CC 127 on the global channel selects the mode (0 standard, 1 MC).
 XTOUCH_MODE_SELECT_CC = 127
