@@ -42,6 +42,7 @@ HUI_REC_ARM = 7
 HUI_ZONE_WINDOW = 0x09      # 0 mix, 1 edit, 2 transport, 3 mem-loc, 4 status, 5 alt
 HUI_ZONE_BANK = 0x0A        # 0 channel left, 1 bank left, 2 channel right, 3 bank right
 HUI_ZONE_ASSIGN = 0x0B      # 0 output, 1 input, 2 pan, 3 send E ... 7 send A
+HUI_ZONE_ASSIGN2 = 0x0C     # 0 assign, 1 default, 2 suspend, 3 shift, 4 (aux) mute, 5 bypass
 HUI_ZONE_TRANSPORT = 0x0E   # 0 talkback, 1 rewind, 2 fast fwd, 3 stop, 4 play, 5 record
 HUI_ZONE_TRANSPORT2 = 0x0F  # 0 RTZ, 1 end, 2 online, 3 loop, 4 quick punch
 HUI_WINDOW_MIX = 0
@@ -64,10 +65,10 @@ LED_OFF = 0
 PING_TIMEOUT = 3  # seconds; Pro Tools pings about once a second
 
 # Buttons that toggle, handled in Translator rather than mapped to one HUI switch.
-MCU_WINDOW_TOGGLE = 50    # button under the master fader: Mix <-> Edit window
+MCU_WINDOW_TOGGLE = 45    # encoder 14 push: Mix <-> Edit window
 # Encoders 9-13 (push) -> HUI assignment port for Send A-E. Pushing the active one again -> Pan.
 MCU_SEND_SELECT = {40: 7, 41: 6, 42: 5, 43: 4, 44: 3}
-# Encoders 14-16 (notes 45-49) are deliberately unmapped.
+# Encoders 15-16 (notes 46-49) are deliberately unmapped.
 
 # Behringer: CC 127 on the global channel selects the mode (0 standard, 1 MC).
 XTOUCH_MODE_SELECT_CC = 127
@@ -97,6 +98,8 @@ def build_switch_map():
         # Bottom-right buttons.
         84: (HUI_ZONE_BANK, 1),          # LAYER A (◄) -> bank left
         85: (HUI_ZONE_BANK, 3),          # LAYER B (►) -> bank right
+        # SHIFT = Flip: the faders take over the V-Pot assignment (tested in Pro Tools).
+        50: (HUI_ZONE_ASSIGN2, 3),       # button under master fader -> SHIFT / Flip
     })
     return switches
 
@@ -107,8 +110,6 @@ HUI_LED_TO_MCU_NOTE = {
     zone_port: note for note, zone_port in MCU_TO_HUI_SWITCH.items()
     if zone_port[1] != HUI_FADER_TOUCH or zone_port[0] >= FADER_COUNT
 }
-# The Mix/Edit toggle button is lit while the Mix window is showing.
-HUI_LED_TO_MCU_NOTE[(HUI_ZONE_WINDOW, HUI_WINDOW_MIX)] = MCU_WINDOW_TOGGLE
 
 
 def mcu_vpot_to_hui(value):
@@ -187,7 +188,7 @@ class Translator:
             if msg.note in MCU_SEND_SELECT:
                 if pressed:
                     send = MCU_SEND_SELECT[msg.note]
-                    self.assignment = HUI_ASSIGN_PAN if self.assignment == send else send
+                    self._set_assignment(HUI_ASSIGN_PAN if self.assignment == send else send)
                     self._tap(HUI_ZONE_ASSIGN, self.assignment)
                 return
             zone_port = MCU_TO_HUI_SWITCH.get(msg.note)
@@ -234,14 +235,21 @@ class Translator:
             if on and self.led_zone == HUI_ZONE_WINDOW and port in (HUI_WINDOW_MIX, HUI_WINDOW_EDIT):
                 self.mix_window = port == HUI_WINDOW_MIX
             elif on and self.led_zone == HUI_ZONE_ASSIGN:
-                self.assignment = port
+                self._set_assignment(port)
             note = HUI_LED_TO_MCU_NOTE.get((self.led_zone, port))
             if note is not None:
                 self._to_xtouch(mido.Message('note_on', channel=0, note=note,
                                              velocity=LED_ON if on else LED_OFF))
 
+    def _set_assignment(self, port):
+        """Remember what the V-Pots control; light the encoder (9-13) of the active send."""
+        self.assignment = port
+        for note, send in MCU_SEND_SELECT.items():
+            self._to_xtouch(mido.Message('note_on', channel=0, note=note,
+                                         velocity=LED_ON if send == port else LED_OFF))
+
     def clear_leds(self):
-        for note in HUI_LED_TO_MCU_NOTE.values():
+        for note in [*HUI_LED_TO_MCU_NOTE.values(), *MCU_SEND_SELECT]:
             self.xtouch_out.send(mido.Message('note_on', channel=0, note=note, velocity=LED_OFF))
 
 

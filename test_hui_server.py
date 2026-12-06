@@ -83,21 +83,42 @@ class TranslatorTest(unittest.TestCase):
         self.assertEqual(self.tap(44), (0x0B, 2))          # Send E again -> Pan
         self.assertEqual(self.tap(40), (0x0B, 7))          # Send A
 
+    def lit_encoders(self):
+        """Encoder 9-13 LED state from the last LED message sent for each."""
+        state = {}
+        for b in self.xt.bytes():
+            if b[0] == 0x90 and 40 <= b[1] <= 44:
+                state[b[1]] = b[2] == 127
+        return sorted(n for n, on in state.items() if on)
+
+    def test_active_send_encoder_is_lit(self):
+        self.tap(40)
+        self.assertEqual(self.lit_encoders(), [40])  # Send A
+        self.tap(42)
+        self.assertEqual(self.lit_encoders(), [42])  # Send C, A goes dark
+        self.tap(42)
+        self.assertEqual(self.lit_encoders(), [])    # back to Pan: all dark
+        self.t.from_daw(cc(0x0C, 0x0B))
+        self.t.from_daw(cc(0x2C, 0x46))              # Pro Tools: Send B active
+        self.assertEqual(self.lit_encoders(), [41])
+
     def test_send_select_follows_pro_tools(self):
         self.t.from_daw(cc(0x0C, 0x0B))
         self.t.from_daw(cc(0x2C, 0x46))                    # Pro Tools: Send B active
         self.assertEqual(self.tap(41), (0x0B, 2))          # so pushing Send B -> Pan
 
     def test_window_toggle(self):
-        self.assertEqual(self.tap(50), (0x09, 0))  # Mix
-        self.assertEqual(self.tap(50), (0x09, 1))  # Edit
+        self.assertEqual(self.tap(45), (0x09, 0))  # encoder 14 push: Mix
+        self.assertEqual(self.tap(45), (0x09, 1))  # Edit
         self.t.from_daw(cc(0x0C, 0x09))
         self.t.from_daw(cc(0x2C, 0x40))            # Pro Tools: Mix window shown
-        self.assertEqual(self.xt.bytes()[-1], [0x90, 50, 127])  # button lit
-        self.assertEqual(self.tap(50), (0x09, 1))  # so next press -> Edit
+        self.assertEqual(self.tap(45), (0x09, 1))  # so next press -> Edit
 
-    def test_encoders_14_to_16_do_nothing(self):
-        for n in (45, 46, 47, 48, 49):
+    def test_master_button_is_shift_flip(self):
+        self.assert_switch(50, 0x0C, 3)
+
+    def test_encoders_15_16_do_nothing(self):
+        for n in (46, 47, 48, 49):
             self.t.from_xtouch(note(n, 127))
             self.t.from_xtouch(note(n, 0))
         self.assertEqual(self.pt.sent, [])
@@ -154,7 +175,7 @@ class TranslatorTest(unittest.TestCase):
     def test_leds(self):
         for zone, port, mcu in [(0, 3, 16), (5, 2, 29), (7, 1, 7), (2, 7, 10),
                                 (0x0E, 4, 94), (0x0E, 5, 95), (0x0F, 3, 86),
-                                (0x0A, 1, 84), (0x09, 0, 50)]:
+                                (0x0A, 1, 84), (0x0C, 3, 50)]:
             self.xt.sent.clear()
             self.t.from_daw(cc(0x0C, zone))
             self.t.from_daw(cc(0x2C, 0x40 | port))

@@ -48,9 +48,10 @@ python3 -m pip install -r requirements.txt
 | V-Pots 1-8: turn                 | Pan, or the chosen send level (LED rings)    |
 | V-Pots 1-8: push                 | Send: pre/post, or mute/unmute in Aux Mute   |
 | Button rows, top to bottom       | Rec, Solo, Mute, Select (LEDs)               |
-| Encoders 9-13 push               | V-Pots control Send A-E; push again for Pan  |
-| Encoders 14-16                   | Nothing                                      |
-| Button under master fader        | Toggle Mix / Edit window (lit while Mix)     |
+| Encoders 9-13 push               | V-Pots control Send A-E (encoder lit); push again for Pan (all dark) |
+| Encoder 14 push                  | Toggle Mix / Edit window                     |
+| Encoders 15-16                   | Nothing                                      |
+| Button under master fader        | Flip: faders control the V-Pot assignment (e.g. send levels) |
 | Layer A (◄) / Layer B (►)        | Bank left/right (8 tracks)                   |
 | Rewind, Fast Fwd, Stop, Play, Record | Transport (LEDs)                         |
 | Cycle                            | Loop                                         |
