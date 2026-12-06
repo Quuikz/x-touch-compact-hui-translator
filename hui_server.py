@@ -2,9 +2,13 @@
 
     X-Touch Compact  <--MCU-->  this script  <--HUI-->  Pro Tools ("Python HUI" ports)
 
-Run with -v to print every translated message.
+Run with -v to print every translated message. hui_menubar.py runs the same
+HuiServer from the macOS menu bar.
 """
+import logging
+import os
 import sys
+import threading
 import time
 
 import mido
@@ -124,10 +128,11 @@ def mcu_vpot_to_hui(value):
 
 
 _START = time.monotonic()
+logger = logging.getLogger('hui_server')
 
 
 def log(text):
-    print(f'{time.monotonic() - _START:9.3f}  {text}', flush=True)
+    logger.info(f'{time.monotonic() - _START:9.3f}  {text}')
 
 
 class Translator:
@@ -253,60 +258,145 @@ class Translator:
             self.xtouch_out.send(mido.Message('note_on', channel=0, note=note, velocity=LED_OFF))
 
 
+# HuiServer states.
+STOPPED = 'stopped'
+WAITING = 'waiting'      # running, Pro Tools not talking to it (yet)
+CONNECTED = 'connected'  # running, Pro Tools pings it
+ERROR = 'error'          # the last start failed; message says why
+
+
+class HuiServer:
+    """Opens the MIDI ports, runs a Translator and tracks whether Pro Tools is online.
+
+    Ports stay open until the process ends: stop() only pauses the translation, and
+    Pro Tools then sees the surface go offline. python-rtmidi can deadlock or crash when
+    an input is closed or its callback changed while MIDI arrives, so each input gets
+    one callback when it opens and is never closed; end the process with exit().
+    Keeping the virtual ports also means Pro Tools needs no restart after stop/start.
+
+    start() and stop() are called from one thread; state and message can be read from any.
+    """
+    POLL_INTERVAL = 1  # seconds between Pro Tools online checks
+
+    def __init__(self, verbose=False):
+        self.verbose = verbose
+        self.state = STOPPED
+        self.message = 'Stopped.'
+        self._hui_in = self._hui_out = self._xtouch_in = self._xtouch_out = None
+        self._translator = None
+        self._lock = threading.Lock()  # translation vs. start/stop
+        self._stop = threading.Event()
+        self._thread = None
+
+    @property
+    def running(self):
+        return self.state in (WAITING, CONNECTED)
+
+    def _set(self, state, message):
+        self.state, self.message = state, message
+        (logger.error if state == ERROR else logger.info)(message)
+
+    def start(self):
+        """Start translating. Returns False (state ERROR, message says why) on failure."""
+        if self.running:
+            return True
+        error = self._open_ports()
+        if error:
+            self._set(ERROR, error)
+            return False
+
+        # Put the unit into MC mode (it ignores this if it is already there).
+        self._xtouch_out.send(mido.Message('control_change', channel=0,
+                                           control=XTOUCH_MODE_SELECT_CC, value=XTOUCH_MC_MODE))
+        translator = Translator(self._hui_out, self._xtouch_out, verbose=self.verbose)
+        translator.clear_leds()
+        with self._lock:
+            self._translator = translator
+            self._set(WAITING, 'Waiting for Pro Tools (Setup > Peripherals > MIDI Controllers, type HUI).')
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._watch, name='hui-watch', daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        """Pause translating and turn the X-Touch LEDs off."""
+        if not self.running:
+            return
+        self._stop.set()
+        self._thread.join()
+        with self._lock:
+            self._set(STOPPED, 'Stopped.')
+            self._translator.clear_leds()
+
+    @staticmethod
+    def exit(code=0):
+        """End the process without closing the ports (see the class docstring)."""
+        logging.shutdown()
+        sys.stdout.flush()
+        os._exit(code)
+
+    def _open_ports(self):
+        """Open the ports that are not open yet. Returns an error message, or None."""
+        try:
+            if self._hui_in is None:
+                self._hui_in = mido.open_input(HUI_PORT_NAME, virtual=True, callback=self._from_daw)
+            if self._hui_out is None:
+                self._hui_out = mido.open_output(HUI_PORT_NAME, virtual=True)
+                logger.info(f"Virtual HUI ports '{HUI_PORT_NAME}' created for Pro Tools.")
+        except Exception as e:
+            return f'Could not create the virtual HUI ports: {e}'
+
+        if self._xtouch_in is None or self._xtouch_out is None:
+            xt_in_name = next((n for n in mido.get_input_names() if XTOUCH_PORT_NAME in n), None)
+            xt_out_name = next((n for n in mido.get_output_names() if XTOUCH_PORT_NAME in n), None)
+            if not xt_in_name or not xt_out_name:
+                return 'X-Touch Compact not found. Check the USB cable and power.'
+            try:
+                if self._xtouch_in is None:
+                    self._xtouch_in = mido.open_input(xt_in_name, callback=self._from_xtouch)
+                if self._xtouch_out is None:
+                    self._xtouch_out = mido.open_output(xt_out_name)
+            except Exception as e:
+                return f'Could not open the X-Touch Compact: {e}'
+            logger.info(f'Connected to hardware: {xt_in_name}')
+        return None
+
+    # MIDI callbacks, on CoreMIDI's thread. While stopped, input (Pro Tools pings too) is ignored.
+    def _from_daw(self, msg):
+        with self._lock:
+            if self.running:
+                self._translator.from_daw(msg)
+
+    def _from_xtouch(self, msg):
+        with self._lock:
+            if self.running:
+                self._translator.from_xtouch(msg)
+
+    def _watch(self):
+        while not self._stop.wait(self.POLL_INTERVAL):
+            last = self._translator.last_ping
+            online = last is not None and time.monotonic() - last < PING_TIMEOUT
+            if online and self.state == WAITING:
+                self._set(CONNECTED, 'Pro Tools connected (HUI ping received).')
+            elif not online and self.state == CONNECTED:
+                self._set(WAITING, "Lost Pro Tools: no HUI ping. If Pro Tools was started before "
+                                   "this server, restart Pro Tools or reselect 'Python HUI' in Send To.")
+
+
 def main():
-    verbose = '-v' in sys.argv[1:]
+    logging.basicConfig(level=logging.INFO, format='%(message)s', stream=sys.stdout)
     print("--- Behringer X-Touch Compact HUI Server ---")
-
-    xt_in_name = next((n for n in mido.get_input_names() if XTOUCH_PORT_NAME in n), None)
-    xt_out_name = next((n for n in mido.get_output_names() if XTOUCH_PORT_NAME in n), None)
-    if not xt_in_name or not xt_out_name:
-        print("[-] X-Touch Compact not found! Check the USB cable and power.")
-        sys.exit(1)
-
-    try:
-        hui_in = mido.open_input(HUI_PORT_NAME, virtual=True)
-        hui_out = mido.open_output(HUI_PORT_NAME, virtual=True)
-    except Exception as e:
-        print(f"[-] Error creating virtual ports. Is python-rtmidi installed? {e}")
-        sys.exit(1)
-    print(f"[+] Virtual HUI ports '{HUI_PORT_NAME}' created for Pro Tools.")
-
-    xtouch_in = mido.open_input(xt_in_name)
-    xtouch_out = mido.open_output(xt_out_name)
-    print(f"[+] Connected to hardware: {xt_in_name}")
-
-    # Put the unit into MC mode (it ignores this if it is already there).
-    xtouch_out.send(mido.Message('control_change', channel=0,
-                                 control=XTOUCH_MODE_SELECT_CC, value=XTOUCH_MC_MODE))
-
-    translator = Translator(hui_out, xtouch_out, verbose=verbose)
-    translator.clear_leds()
-    xtouch_in.callback = translator.from_xtouch
-    hui_in.callback = translator.from_daw
-
-    print("[+] Server active. Press Ctrl+C to stop.")
-    print("[ ] Waiting for Pro Tools (Setup > Peripherals > MIDI Controllers, type HUI)...")
-    online = False
+    server = HuiServer(verbose='-v' in sys.argv[1:])
+    if not server.start():
+        server.exit(1)
+    print("Server active. Press Ctrl+C to stop.")
     try:
         while True:
             time.sleep(1)
-            last = translator.last_ping
-            now_online = last is not None and time.monotonic() - last < PING_TIMEOUT
-            if now_online != online:
-                online = now_online
-                if online:
-                    print("[+] Pro Tools connected (HUI ping received).")
-                else:
-                    print("[-] Lost Pro Tools: no HUI ping. If Pro Tools was started before this "
-                          "server, restart Pro Tools or reselect 'Python HUI' in Send To.")
     except KeyboardInterrupt:
         print("\nStopping HUI server...")
-    finally:
-        xtouch_in.callback = None
-        hui_in.callback = None
-        translator.clear_leds()
-        for port in (xtouch_in, xtouch_out, hui_in, hui_out):
-            port.close()
+    server.stop()
+    server.exit()
 
 
 if __name__ == '__main__':
